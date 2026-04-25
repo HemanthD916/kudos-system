@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kudos System</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 700px; margin: auto; padding: 20px; }
+    .header { background: #4A90E2; color: white; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
+    .header a { color: white; float: right; }
+    .card { background: #f9f9f9; border: 1px solid #ddd; border-radius: 8px; padding: 15px; margin-bottom: 15px; }
+    .card .meta { font-size: 0.8em; color: #666; }
+    .form-group { margin-bottom: 15px; }
+    label { display: block; font-weight: bold; }
+    select, textarea, button { width: 100%; padding: 8px; margin-top: 5px; }
+    button { background: #4A90E2; color: white; border: none; cursor: pointer; }
+    button:hover { background: #357ABD; }
+    .error { color: red; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <strong>Kudos Board</strong>
+    <a href="/?role=admin">Admin</a>
+  </div>
+
+  <div id="app">
+    {% if role == 'admin' %}
+      <h2>Admin Panel - All Kudos</h2>
+      <div id="admin-feed"></div>
+    {% else %}
+      <h2>Send Kudos</h2>
+      <div class="form-group">
+        <label>To:</label>
+        <select id="receiver-select">
+          <option value="">-- Select a colleague --</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Message:</label>
+        <textarea id="message" rows="4" maxlength="500" placeholder="Write a short appreciation..."></textarea>
+      </div>
+      <button onclick="submitKudos()">Send Kudos</button>
+      <div id="error" class="error"></div>
+      <hr>
+      <h2>Recent Kudos</h2>
+      <div id="feed"></div>
+    {% endif %}
+  </div>
+
+  <script>
+    const role = '{{ role }}';
+    const senderId = 1; // In a real app, get from session. For demo, Alice sends.
+
+    async function loadUsers() {
+      const res = await fetch('/api/users');
+      const users = await res.json();
+      const select = document.getElementById('receiver-select');
+      users.forEach(u => {
+        if (u.id !== senderId) {
+          const opt = document.createElement('option');
+          opt.value = u.id;
+          opt.textContent = u.username;
+          select.appendChild(opt);
+        }
+      });
+    }
+
+    async function loadFeed() {
+      const res = await fetch('/api/kudos/feed');
+      const kudos = await res.json();
+      const feed = document.getElementById('feed');
+      feed.innerHTML = kudos.map(k => `
+        <div class="card">
+          <strong>${k.sender}</strong> → <strong>${k.receiver}</strong>
+          <p>${escapeHtml(k.message)}</p>
+          <div class="meta">${new Date(k.created_at).toLocaleString()}</div>
+        </div>
+      `).join('');
+    }
+
+    async function loadAdminFeed() {
+      const res = await fetch(`/api/kudos/all?role=${role}`);
+      const kudos = await res.json();
+      const feed = document.getElementById('admin-feed');
+      feed.innerHTML = kudos.map(k => `
+        <div class="card">
+          <strong>${k.sender}</strong> → <strong>${k.receiver}</strong>
+          <p>${escapeHtml(k.message)} (ID: ${k.id})</p>
+          <div class="meta">${new Date(k.created_at).toLocaleString()} | Visible: ${k.is_visible ? 'Yes' : 'No'}</div>
+          <button onclick="toggleVisibility(${k.id}, ${k.is_visible ? 0 : 1})">
+            ${k.is_visible ? 'Hide' : 'Show'}
+          </button>
+          <button onclick="deleteKudos(${k.id})">Delete</button>
+        </div>
+      `).join('');
+    }
+
+    function escapeHtml(text) {
+      const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
+      return text.replace(/[&<>"']/g, m => map[m]);
+    }
+
+    async function submitKudos() {
+      const receiverId = document.getElementById('receiver-select').value;
+      const message = document.getElementById('message').value.trim();
+      const errorEl = document.getElementById('error');
+      if (!receiverId || !message) {
+        errorEl.textContent = 'Please select a colleague and enter a message.';
+        return;
+      }
+      const res = await fetch('/api/kudos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sender_id: senderId, receiver_id: parseInt(receiverId), message })
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        errorEl.textContent = data.error || 'Submission failed';
+      } else {
+        errorEl.textContent = '';
+        document.getElementById('message').value = '';
+        loadFeed();
+      }
+    }
+
+    async function toggleVisibility(id, newVis) {
+      await fetch(`/api/kudos/${id}?role=${role}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_visible: newVis })
+      });
+      loadAdminFeed();
+    }
+
+    async function deleteKudos(id) {
+      if (confirm('Permanently delete this kudos?')) {
+        await fetch(`/api/kudos/${id}?role=${role}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ delete: true })
+        });
+        loadAdminFeed();
+      }
+    }
+
+    if (role === 'admin') {
+      loadAdminFeed();
+    } else {
+      loadUsers();
+      loadFeed();
+    }
+  </script>
+</body>
+</html>
